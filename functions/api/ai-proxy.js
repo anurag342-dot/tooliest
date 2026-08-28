@@ -11,22 +11,47 @@ const DEFAULT_TEMPERATURE = 0.7;
 const PER_TOOL_DAILY_LIMIT = 15;
 const RATE_LIMIT_TTL_SECONDS = 86400;
 
+const GENERAL_MODELS = [
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3-super-120b-a12b:free',
+  'minimax/minimax-m3:free',
+  'minimax/minimax-m2.7:free',
+];
+
+const FAST_MODELS = [
+  'google/gemma-4-26b-a4b-it:free',
+  'liquid/lfm-2.5-2.6b:free',
+  'nvidia/nemotron-3-super-120b-a12b:free',
+];
+
+const CODE_MODELS = [
+  'cohere/north-mini-code:free',
+  'poolside/laguna-s-2.1:free',
+  'poolside/laguna-xs-2.1:free',
+  'nvidia/nemotron-3-super-120b-a12b:free',
+];
+
 const CHAINS = {
-  'resume-builder': ['openai/gpt-oss-120b:free', 'nvidia/nemotron-3-super-120b-a12b:free', 'meta-llama/llama-3.3-70b-instruct:free'],
-  'summarizer': ['openai/gpt-oss-120b:free', 'nvidia/nemotron-3-super-120b-a12b:free', 'google/gemma-3-12b-it:free'],
-  'paraphraser': ['openai/gpt-oss-120b:free', 'meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-4-26b-a4b-it:free'],
-  'email': ['openai/gpt-oss-120b:free', 'google/gemma-4-31b-it:free', 'meta-llama/llama-3.3-70b-instruct:free'],
-  'blog': ['nousresearch/hermes-3-llama-3.1-405b:free', 'openai/gpt-oss-120b:free', 'minimax/minimax-m2.5:free'],
-  'metadesc': ['google/gemma-4-26b-a4b-it:free', 'meta-llama/llama-3.3-70b-instruct:free', 'openai/gpt-oss-20b:free'],
-  'grammar-checker': ['liquid/lfm-2.5-1.2b-thinking:free', 'nvidia/nemotron-nano-9b-v2:free', 'google/gemma-3-12b-it:free'],
-  'cover-letter': ['openai/gpt-oss-120b:free', 'google/gemma-4-31b-it:free', 'meta-llama/llama-3.3-70b-instruct:free'],
-  'ocr-tool': ['baidu/qianfan-ocr-fast:free', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free', 'google/gemma-4-26b-a4b-it:free'],
-  'code-explainer': ['qwen/qwen3-coder:free', 'poolside/laguna-m.1:free', 'openai/gpt-oss-120b:free'],
-  'sql-generator': ['qwen/qwen3-coder:free', 'poolside/laguna-xs.2:free', 'openai/gpt-oss-20b:free'],
-  'youtube-script': ['nousresearch/hermes-3-llama-3.1-405b:free', 'openai/gpt-oss-120b:free', 'minimax/minimax-m2.5:free'],
-  'hashtag-generator': ['meta-llama/llama-3.3-70b-instruct:free', 'google/gemma-4-26b-a4b-it:free', 'nvidia/nemotron-nano-9b-v2:free'],
-  'flashcard-generator': ['qwen/qwen3-next-80b-a3b-instruct:free', 'nvidia/nemotron-3-super-120b-a12b:free', 'openai/gpt-oss-120b:free'],
-  'bio-generator': ['openai/gpt-oss-120b:free', 'minimax/minimax-m2.5:free', 'meta-llama/llama-3.3-70b-instruct:free'],
+  'resume-builder': GENERAL_MODELS,
+  'summarizer': GENERAL_MODELS,
+  'paraphraser': GENERAL_MODELS,
+  'email': GENERAL_MODELS,
+  'blog': GENERAL_MODELS,
+  'metadesc': FAST_MODELS,
+  'grammar-checker': FAST_MODELS,
+  'cover-letter': GENERAL_MODELS,
+  'ocr-tool': [
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+    'google/gemma-4-26b-a4b-it:free',
+    'google/gemma-4-31b-it:free',
+  ],
+  'code-explainer': CODE_MODELS,
+  'sql-generator': CODE_MODELS,
+  'youtube-script': GENERAL_MODELS,
+  'hashtag-generator': GENERAL_MODELS,
+  'flashcard-generator': GENERAL_MODELS,
+  'bio-generator': GENERAL_MODELS,
 };
 
 function isLocalOrigin(origin) {
@@ -400,6 +425,37 @@ function buildRateLimitHeaders(remaining, resetAt = getQuotaResetAt()) {
   };
 }
 
+async function readProviderError(response) {
+  try {
+    const data = await response.json();
+    return String(data?.error?.message || data?.message || data?.error || '').trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+function isRetryableProviderStatus(status) {
+  return status === 400
+    || status === 404
+    || status === 408
+    || status === 409
+    || status === 429
+    || (Number.isInteger(status) && status >= 500);
+}
+
+function getProviderFailureMessage(error) {
+  if (error?.code === 401 || error?.code === 403) {
+    return 'AI provider configuration needs attention. Check the OpenRouter API key and allowed site settings.';
+  }
+  if (error?.code === 402) {
+    return 'AI provider billing needs attention. Add OpenRouter credits or enable billing, then retry.';
+  }
+  if (error?.code === 400 || error?.code === 404) {
+    return 'AI model configuration needs attention. The configured OpenRouter model is unavailable.';
+  }
+  return 'The AI provider is temporarily unavailable. Try again in 60 seconds.';
+}
+
 async function tryModel(model, messages, maxTokens, temperature, apiKey) {
   const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
@@ -418,8 +474,11 @@ async function tryModel(model, messages, maxTokens, temperature, apiKey) {
   });
 
   if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`);
+    const providerMessage = await readProviderError(response);
+    const error = new Error(providerMessage || `OpenRouter HTTP ${response.status}`);
     error.code = response.status;
+    error.providerMessage = providerMessage;
+    error.retryable = isRetryableProviderStatus(response.status);
     throw error;
   }
 
@@ -549,6 +608,8 @@ export async function onRequestPost({ request, env }) {
   const reservation = await reserveRateLimitUsage(env, quota);
   const reservedRateLimitHeaders = buildRateLimitHeaders(reservation.remaining, reservation.resetAt);
 
+  let finalProviderError = null;
+
   for (const model of modelsToTry) {
     try {
       const result = await tryModel(model, messages, maxTokens, temperature, apiKey);
@@ -557,15 +618,18 @@ export async function onRequestPost({ request, env }) {
         headers: reservedRateLimitHeaders,
       });
     } catch (error) {
-      const retryable = error?.retryable || error?.code === 429 || (Number.isInteger(error?.code) && error.code >= 500);
-      if (!retryable) {
+      finalProviderError = error;
+      if (error?.code === 401 || error?.code === 402 || error?.code === 403) {
+        break;
+      }
+      if (!error?.retryable) {
         break;
       }
     }
   }
 
   await releaseRateLimitUsage(env, reservation);
-  return json({ error: 'All models are busy. Please wait 60 seconds and retry.' }, 503, {
+  return json({ error: getProviderFailureMessage(finalProviderError) }, 503, {
     origin: responseOrigin,
     headers: rateLimitHeaders,
   });
