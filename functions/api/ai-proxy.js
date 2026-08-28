@@ -12,24 +12,23 @@ const PER_TOOL_DAILY_LIMIT = 15;
 const RATE_LIMIT_TTL_SECONDS = 86400;
 
 const GENERAL_MODELS = [
-  'google/gemma-4-31b-it:free',
-  'google/gemma-4-26b-a4b-it:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
   'minimax/minimax-m3:free',
   'minimax/minimax-m2.7:free',
+  'google/gemma-4-31b-it:free',
+  'google/gemma-4-26b-a4b-it:free',
 ];
 
 const FAST_MODELS = [
+  'minimax/minimax-m3:free',
   'google/gemma-4-26b-a4b-it:free',
   'liquid/lfm-2.5-2.6b:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
 ];
 
 const CODE_MODELS = [
   'cohere/north-mini-code:free',
   'poolside/laguna-s-2.1:free',
   'poolside/laguna-xs-2.1:free',
-  'nvidia/nemotron-3-super-120b-a12b:free',
+  'minimax/minimax-m3:free',
 ];
 
 const CHAINS = {
